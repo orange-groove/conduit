@@ -1,0 +1,121 @@
+# This file contains the fastlane.tools configuration
+# You can find the documentation at https://docs.fastlane.tools
+#
+# For a list of all available actions, check out
+#
+#     https://docs.fastlane.tools/actions
+#
+# For a list of all available plugins, check out
+#
+#     https://docs.fastlane.tools/plugins/available-plugins
+#
+
+# Uncomment the line if you want fastlane to automatically update itself
+# update_fastlane
+
+default_platform(:ios)
+
+platform :ios do
+  before_all do
+    # Ensure we have the latest version of Xcode
+    xcode_select("/Applications/Xcode.app")
+    
+    # Set up environment variables
+    ENV["EXPO_TOKEN"] = ENV["EXPO_TOKEN"]
+  end
+
+  desc "Build and upload to TestFlight"
+  lane :beta do
+    # Ensure we're on the right branch
+    ensure_git_status_clean
+    
+    # Increment build number
+    increment_build_number(
+      build_number: latest_testflight_build_number + 1
+    )
+    
+    # Build the app using Expo
+    expo_build(
+      platform: "ios",
+      type: "archive"
+    )
+    
+    # Upload to TestFlight
+    upload_to_testflight(
+      skip_waiting_for_build_processing: true,
+      skip_submission: true,
+      distribute_external: false,
+      notify_external_testers: false
+    )
+    
+    # Send notification
+    # slack(
+    #   message: "🚀 New iOS build uploaded to TestFlight!",
+    #   success: true,
+    #   default_payloads: [:git_branch, :git_author, :last_git_commit_message]
+    # )
+  end
+
+  desc "Build and upload to App Store"
+  lane :release do
+    # Ensure we're on the right branch
+    ensure_git_status_clean
+    
+    # Increment version number
+    increment_version_number(
+      version_number: get_version_number
+    )
+    
+    # Increment build number
+    increment_build_number(
+      build_number: latest_testflight_build_number + 1
+    )
+    
+    # Build the app using Expo
+    expo_build(
+      platform: "ios",
+      type: "archive"
+    )
+    
+    # Upload to App Store
+    upload_to_app_store(
+      skip_metadata: false,
+      skip_screenshots: true,
+      force: true
+    )
+    
+    # Send notification
+    slack(
+      message: "🎉 New iOS version uploaded to App Store!",
+      success: true,
+      default_payloads: [:git_branch, :git_author, :last_git_commit_message]
+    )
+  end
+
+  desc "Build for development"
+  lane :development do
+    # Build development version
+    expo_build(
+      platform: "ios",
+      type: "development-build"
+    )
+  end
+
+  desc "Run tests"
+  lane :test do
+    # Run unit tests
+    run_tests(
+      scheme: "Conduit",
+      device: "iPhone 15"
+    )
+  end
+
+  error do |lane, exception|
+    # Send error notification
+    slack(
+      message: "❌ Build failed in lane #{lane}: #{exception.message}",
+      success: false,
+      default_payloads: [:git_branch, :git_author, :last_git_commit_message]
+    )
+  end
+end
