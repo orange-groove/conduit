@@ -1,0 +1,33 @@
+{
+    "cli": {
+      "version": ">= 3.0.0"
+    },
+    "build": {
+      "development": {
+        "developmentClient": true,
+        "distribution": "internal"
+      },
+      "preview": {
+        "distribution": "internal"
+      },
+      "production": {
+        "distribution": "store"
+      },
+      "testflight": {
+        "distribution": "store",
+        "ios": {
+          "simulator": false,
+          "buildConfiguration": "Release"
+        }
+      }
+    },
+    "submit": {
+      "testflight": {
+        "ios": {
+          "appleId": "adam.groves333@gmail.com",
+          "ascAppId": "6753019638",
+          "appleTeamId": "XT486698Q5"
+        }
+      }
+    }
+  }

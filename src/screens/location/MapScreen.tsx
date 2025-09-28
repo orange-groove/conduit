@@ -9,11 +9,12 @@ import { UserLocation, EventUserLocation, EventPin, CreatePinRequest } from '../
 import { locationService, LocationCoordinates } from '../../services/location';
 import { useAuth } from '../../contexts/AuthContext';
 import { apiClient } from '../../services/api';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import LocationSharingToggle from '../../components/LocationSharingToggle';
+import { useAtom } from 'jotai';
+import { mapSettingsModalAtom, closeMapSettingsModalAtom } from '../../stores/modalStore';
 
 type MapScreenRouteProp = RouteProp<RootStackParamList, 'Map'>;
-
-// Remove CustomPin interface - using EventPin from types
-
 interface LocationSearchResult {
   id: string;
   place_name: string;
@@ -23,11 +24,9 @@ interface LocationSearchResult {
 
 const MapScreen: React.FC = () => {
   const [currentLocation, setCurrentLocation] = useState<LocationCoordinates | null>(null);
-  const [eventLocations, setEventLocations] = useState<UserLocation[]>([]);
   const [latestUserLocations, setLatestUserLocations] = useState<EventUserLocation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isTracking, setIsTracking] = useState(false);
-  const [showMePopup, setShowMePopup] = useState(false);
   const [selectedParticipant, setSelectedParticipant] = useState<UserLocation | null>(null);
   
   // Event pins state
@@ -43,9 +42,10 @@ const MapScreen: React.FC = () => {
   const [searchResults, setSearchResults] = useState<LocationSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [showSearchResults, setShowSearchResults] = useState(false);
-  const [isLoadingPins, setIsLoadingPins] = useState(false);
   const [locationSelectionMode, setLocationSelectionMode] = useState<'search' | 'tap' | null>(null);
   const [isWaitingForMapTap, setIsWaitingForMapTap] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useAtom(mapSettingsModalAtom);
+  const [, closeModal] = useAtom(closeMapSettingsModalAtom);
   
   const route = useRoute<MapScreenRouteProp>();
   const navigation = useNavigation<any>();
@@ -107,7 +107,6 @@ const MapScreen: React.FC = () => {
     initializeLocation();
     
     if (eventId) {
-      loadEventLocations();
       loadLatestUserLocations();
       loadEventPins();
     }
@@ -136,104 +135,39 @@ const MapScreen: React.FC = () => {
     }
   };
 
-  const loadEventLocations = async () => {
-    if (!eventId) return;
-    
-    try {
-      const locations = await locationService.getEventLocations(eventId);
-      console.log('🗺️ Event locations fetched:', {
-        eventId,
-        count: locations.length,
-        locations
-      });
-      setEventLocations(locations);
-    } catch (error) {
-      console.error('Error loading event locations:', error);
-      // If user is not a participant, show a message but don't crash
-      if (error instanceof Error && error.message.includes('not a participant')) {
-        console.log('User is not a participant in this event');
-        setEventLocations([]);
-      }
-    }
-  };
-
   const loadLatestUserLocations = async () => {
     if (!eventId) return;
     try {
+      // ✅ Use current backend endpoint (backward compatible)
       const data = await locationService.getEventLatestUserLocations(eventId);
-      console.log('🗺️ Latest per user fetched:', {
+      console.log('🗺️ Event locations fetched (current backend):', {
         eventId,
         count: data.length,
         users: data.map(d => d.user.id),
       });
+      
       setLatestUserLocations(data);
     } catch (error) {
-      console.error('Error loading latest per user locations:', error);
+      console.error('Error loading event locations:', error);
     }
   };
 
-  const toggleLocationTracking = async () => {
-    console.log('🔄 Toggle location tracking, current state:', isTracking);
-    if (isTracking) {
-      await locationService.stopLocationTracking();
-      setIsTracking(false);
-      console.log('🛑 Stopped location tracking');
-    } else {
-      console.log('🚀 Starting location tracking...');
-      
-      // First, try to get current location immediately
-      console.log('📍 Getting current location before starting tracking...');
-      const currentLoc = await locationService.getCurrentLocation();
-      console.log('📍 Current location before tracking:', currentLoc);
-      
-      if (currentLoc) {
-        setCurrentLocation(currentLoc);
-        cameraRef.current?.flyTo([currentLoc.longitude, currentLoc.latitude], 1000);
-        console.log('📍 Map centered on current location');
-      }
-      
-      const success = await locationService.startLocationTracking(eventId);
-      console.log('🚀 Location tracking result:', success);
-      if (success) {
-        setIsTracking(true);
-        console.log('✅ Location tracking started successfully');
-        
-        // Check if background location is available
-        const hasBackgroundPermission = await locationService.hasBackgroundLocationPermission();
-        if (hasBackgroundPermission) {
-          console.log('✅ Background location tracking enabled - location will update even when app is closed');
-        } else {
-          console.log('⚠️ Background location not available - tracking only when app is active');
-          console.log('💡 For full background tracking, use a development build or eject to bare React Native');
-        }
-        
-        // Refresh event locations periodically
-        const interval = setInterval(() => {
-          if (eventId) {
-            loadEventLocations();
-          }
-        }, 30000); // Every 30 seconds
-
-        return () => clearInterval(interval);
-      } else {
-        console.log('❌ Failed to start location tracking');
-        Alert.alert('Error', 'Failed to start location tracking. Please check your location permissions.');
-      }
-    }
-  };
-
-  const centerOnCurrentLocation = () => {
-    if (currentLocation) {
-      cameraRef.current?.flyTo([currentLocation.longitude, currentLocation.latitude], 1000);
-    }
-  };
+  // Check if location tracking is already active on mount
+  useEffect(() => {
+    const checkTrackingStatus = () => {
+      const isCurrentlyTracking = locationService.isLocationTrackingActive();
+      console.log('📍 MapScreen: Current tracking status:', isCurrentlyTracking);
+      setIsTracking(isCurrentlyTracking);
+    };
+    
+    checkTrackingStatus();
+  }, []);
 
   // Load event pins from backend
   const loadEventPins = async () => {
     if (!eventId) return;
     
     try {
-      setIsLoadingPins(true);
       console.log('📌 Loading event pins for event:', eventId);
       const pins = await apiClient.getEventPins(eventId);
       console.log('📌 Loaded event pins:', pins.length);
@@ -241,8 +175,6 @@ const MapScreen: React.FC = () => {
     } catch (error) {
       console.error('❌ Error loading event pins:', error);
       Alert.alert('Error', 'Failed to load event pins');
-    } finally {
-      setIsLoadingPins(false);
     }
   };
 
@@ -300,12 +232,14 @@ const MapScreen: React.FC = () => {
   };
 
   const handleMapPress = (event: any) => {
-    console.log('🗺️ Map pressed - isWaitingForMapTap:', isWaitingForMapTap, 'event:', event);
-    console.log('🗺️ Map pressed - showAddPinModal:', showAddPinModal, 'locationSelectionMode:', locationSelectionMode);
+    // Only handle map background clicks, not marker clicks
+    // Check if the event has a feature (meaning it's a marker click)
+    if (event.features && event.features.length > 0) {
+      console.log('🗺️ Marker clicked, ignoring map press handler');
+      return;
+    }
     
-    if (isWaitingForMapTap) {
-      console.log('📌 Full event structure:', JSON.stringify(event, null, 2));
-      
+    if (isWaitingForMapTap) {      
       // Try different ways to extract coordinates
       let latitude, longitude;
       
@@ -322,13 +256,9 @@ const MapScreen: React.FC = () => {
         longitude = event.location.longitude;
         latitude = event.location.latitude;
       }
-      
-      console.log('📌 Extracted coordinates:', { latitude, longitude });
-      
+            
       // Validate coordinates
       if (!latitude || !longitude || isNaN(latitude) || isNaN(longitude)) {
-        console.error('❌ Invalid coordinates received:', { latitude, longitude });
-        console.error('❌ Event structure:', event);
         Alert.alert('Error', 'Invalid location coordinates. Please try tapping the map again.');
         return;
       }
@@ -338,11 +268,8 @@ const MapScreen: React.FC = () => {
       setLocationSelectionMode(null); // Reset mode after selection
       
       // Automatically create the pin after location is selected in tap mode
-      console.log('📌 Location tapped, creating pin automatically');
       addCustomPin({ latitude, longitude });
-    } else {
-      console.log('📌 Map pressed but not waiting for tap');
-    }
+    } 
   };
 
   const handleAddPinButtonPress = () => {
@@ -443,30 +370,28 @@ const MapScreen: React.FC = () => {
     }
   };
 
-
-
   if (isLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#007AFF" />
-        <Text style={styles.loadingText}>Loading map...</Text>
-      </View>
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }} edges={['top']}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#007AFF" />
+          <Text style={styles.loadingText}>Loading map...</Text>
+        </View>
+      </SafeAreaView>
     );
   }
 
-  console.log('selectedParticipant', selectedParticipant);
-
   return (
-    <View style={styles.container}>
-      <Mapbox.MapView 
-        style={styles.map} 
-        styleURL={Mapbox.StyleURL.Street}
-        onDidFinishLoadingMap={() => console.log('Map loaded successfully')}
-        onPress={(event) => {
-          console.log('🗺️ Raw Mapbox onPress event:', event);
-          handleMapPress(event);
-        }}
-      >
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }} edges={['bottom']}>
+      <View style={styles.container}>
+        <Mapbox.MapView 
+          style={styles.map} 
+          styleURL={Mapbox.StyleURL.Street}
+          onDidFinishLoadingMap={() => console.log('Map loaded successfully')}
+          onPress={(event) => {
+            handleMapPress(event);
+          }}
+        >
         <Mapbox.Camera
           ref={cameraRef}
           zoomLevel={12}
@@ -476,12 +401,26 @@ const MapScreen: React.FC = () => {
           ]}
         />
         {currentLocation && (
-          <Mapbox.PointAnnotation
+          <Mapbox.MarkerView
             id="me"
             coordinate={[currentLocation.longitude, currentLocation.latitude]}
-            style={{ zIndex: 1000 }}
+            allowOverlapWithPuck
           >
-            <TouchableOpacity activeOpacity={0.9} onPress={() => setShowMePopup((v) => !v)}>
+            <TouchableOpacity 
+              activeOpacity={0.9} 
+              onPress={() => {
+                console.log('👤 Current user marker pressed');
+                setSelectedParticipant({
+                  id: user?.id || 'me',
+                  user_id: user?.id || 'me',
+                  latitude: currentLocation.latitude,
+                  longitude: currentLocation.longitude,
+                  timestamp: new Date().toISOString(),
+                  full_name: user?.full_name || 'You',
+                  avatar_url: user?.avatar_url,
+                } as any);
+              }}
+            >
               <View style={styles.meMarker}>
                 {user?.avatar_url ? (
                   <Image source={{ uri: user.avatar_url }} style={styles.meAvatarImage} />
@@ -492,8 +431,10 @@ const MapScreen: React.FC = () => {
                 )}
               </View>
             </TouchableOpacity>
-          </Mapbox.PointAnnotation>
+          </Mapbox.MarkerView>
         )}
+      
+        
         {(latestUserLocations.length ? latestUserLocations.map(d => ({
               id: d.location?.id ?? d.user.id,
               user_id: d.user.id,
@@ -512,35 +453,42 @@ const MapScreen: React.FC = () => {
             return true; // Show all participants including yourself
           })
           .filter(l => Number.isFinite(l.longitude as number) && Number.isFinite(l.latitude as number))
+          .filter(l => l.user_id !== user?.id) // Filter out current user to prevent duplicate markers
           .map((location, idx) => {
             const stringId = (location.id ?? `${location.user_id ?? 'unknown'}-${idx}`).toString();
             return (
-              <Mapbox.PointAnnotation
+              <Mapbox.MarkerView
                 key={stringId}
                 id={stringId}
                 coordinate={[location.longitude as number, location.latitude as number]}
-                style={{ zIndex: 1000 }}
+                allowOverlapWithPuck
               >
-                <TouchableOpacity 
-                  activeOpacity={0.9} 
-                  onPress={() =>                   setSelectedParticipant({
-                    id: location.id,
-                    user_id: location.user_id,
-                    latitude: location.latitude as number,
-                    longitude: location.longitude as number,
-                    timestamp: new Date().toISOString(),
-                    // extra fields for popup display
-                    full_name: location.full_name,
-                    avatar_url: (location as any).avatar_url,
-                  } as any)}
+                <TouchableOpacity
+                  style={styles.participantMarker}
+                  onPress={() => {
+                    console.log('👤 Participant marker pressed:', location.full_name);
+                    setSelectedParticipant({
+                      id: location.id,
+                      user_id: location.user_id,
+                      latitude: location.latitude as number,
+                      longitude: location.longitude as number,
+                      timestamp: new Date().toISOString(),
+                      // extra fields for popup display
+                      full_name: location.full_name,
+                      avatar_url: (location as any).avatar_url,
+                    } as any);
+                  }}
+                  activeOpacity={0.8}
                 >
-                  <View style={styles.participantMarker}>
-                    <Text style={styles.participantMarkerText}>
-                      {(location.full_name?.charAt(0)?.toUpperCase() ?? 'U')}
-                    </Text>
-                  </View>
+                  <Text 
+                    style={styles.participantMarkerText}
+                    allowFontScaling={false}
+                    numberOfLines={1}
+                  >
+                    {(location.full_name?.charAt(0)?.toUpperCase() ?? 'U')}
+                  </Text>
                 </TouchableOpacity>
-              </Mapbox.PointAnnotation>
+              </Mapbox.MarkerView>
             );
           })}
         
@@ -574,48 +522,6 @@ const MapScreen: React.FC = () => {
         ))}
       </Mapbox.MapView>
 
-      {showMePopup && (
-        <View style={styles.profilePopup}>
-          <View style={styles.profileHeader}>
-            {user?.avatar_url ? (
-              <Image source={{ uri: user.avatar_url }} style={styles.popupAvatar} />
-            ) : (
-              <View style={styles.popupAvatarFallback}>
-                <Text style={styles.popupAvatarText}>
-                  {(user?.full_name?.charAt(0) || 'M').toUpperCase()}
-                </Text>
-              </View>
-            )}
-            <View style={{ flex: 1 }}>
-              <Text style={styles.popupName}>{user?.full_name || 'Me'}</Text>
-              <Text style={styles.popupSub}>Quick actions</Text>
-            </View>
-            <TouchableOpacity onPress={() => setShowMePopup(false)}>
-              <Text style={styles.popupClose}>✕</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.popupActions}>
-            <TouchableOpacity
-              style={styles.popupButton}
-              onPress={() => {
-                setShowMePopup(false);
-                navigation.navigate('Main', { screen: 'Profile' });
-              }}
-            >
-              <Text style={styles.popupButtonText}>View Profile</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.popupButton, styles.popupButtonSecondary]}
-              onPress={() => {
-                setShowMePopup(false);
-                navigation.navigate('Main', { screen: 'Messages' });
-              }}
-            >
-              <Text style={[styles.popupButtonText, { color: '#007AFF' }]}>Message</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
 
       {selectedParticipant && (
         <View style={styles.profilePopup}>
@@ -855,6 +761,39 @@ const MapScreen: React.FC = () => {
         </View>
       )}
 
+      {/* Settings Modal */}
+      <Modal
+        visible={showSettingsModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={closeModal}
+      >
+        <View style={styles.settingsModalOverlay}>
+          <View style={styles.settingsModalContent}>
+            <View style={styles.settingsModalHeader}>
+              <Text style={styles.settingsModalTitle}>Map Settings</Text>
+              <TouchableOpacity onPress={closeModal}>
+                <Ionicons name="close" size={24} color="#666" />
+              </TouchableOpacity>
+            </View>
+            
+            <View style={styles.settingsModalBody}>
+              <LocationSharingToggle 
+                onSharingChange={(isSharing) => {
+                  console.log('📍 Location sharing changed:', isSharing);
+                  // Refresh event locations when sharing status changes
+                  if (eventId) {
+                    loadLatestUserLocations();
+                  }
+                }}
+                showDetails={true}
+                style={styles.settingsLocationToggle}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <View style={styles.controls}>
         <TouchableOpacity
           style={styles.controlButton}
@@ -878,19 +817,9 @@ const MapScreen: React.FC = () => {
           <Ionicons name="navigate-outline" size={22} color="#007AFF" />
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[
-            styles.trackingButton,
-            isTracking ? styles.trackingActive : styles.trackingInactive
-          ]}
-          onPress={toggleLocationTracking}
-        >
-          <Text style={styles.trackingButtonText}>
-            {isTracking ? 'Stop Tracking' : 'Start Tracking'}
-          </Text>
-        </TouchableOpacity>
       </View>
     </View>
+    </SafeAreaView>
   );
 };
 
@@ -941,28 +870,6 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: '#007AFF',
     transform: [{ rotate: '45deg' }],
-  },
-  trackingButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
-  },
-  trackingActive: {
-    backgroundColor: '#FF3B30',
-  },
-  trackingInactive: {
-    backgroundColor: '#34C759',
-  },
-  trackingButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '600',
-    textAlign: 'center',
   },
   info: {
     position: 'absolute',
@@ -1024,6 +931,9 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 14,
+    includeFontPadding: false,
   },
   participantAvatar: {
     width: 40,
@@ -1342,6 +1252,41 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '600',
+  },
+  // ✅ Settings Modal Styles
+  settingsModalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  settingsModalContent: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingBottom: 34, // Safe area for home indicator
+  },
+  settingsModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E5E5',
+  },
+  settingsModalTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#1D1D1F',
+  },
+  settingsModalBody: {
+    padding: 20,
+  },
+  settingsLocationToggle: {
+    margin: 0,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
   },
 });
 

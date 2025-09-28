@@ -41,6 +41,7 @@ export class WebSocketService {
 
       this.ws.onopen = () => {
         console.log('✅ WebSocket connected successfully');
+        console.log('🔌 WebSocket readyState:', this.ws?.readyState);
         clearTimeout(connectionTimeout);
         this.reconnectAttempts = 0;
         this.notifyConnectionHandlers(true);
@@ -50,6 +51,7 @@ export class WebSocketService {
       this.ws.onmessage = (event) => {
         try {
           const data: WebSocketMessage = JSON.parse(event.data);
+          console.log('📨 WebSocket received message:', data.type, data);
           this.handleMessage(data);
         } catch (error) {
           console.error('Error parsing WebSocket message:', error);
@@ -93,18 +95,34 @@ export class WebSocketService {
   }
 
   sendMessage(content: string, eventId?: string, recipientId?: string, messageType: 'text' | 'image' | 'location' | 'system' = 'text') {
+    console.log('📤 WebSocket: Attempting to send message:', { content, eventId, recipientId, messageType });
+    console.log('📤 WebSocket: WebSocket state:', this.ws?.readyState, 'OPEN:', WebSocket.OPEN);
+    
     if (this.ws?.readyState === WebSocket.OPEN) {
       const message: WebSocketMessage = {
         type: 'send_message',
         content,
         message_type: messageType,
-        event_id: eventId,
-        recipient_id: recipientId,
+        event_id: eventId || null,  // ✅ Explicitly set to null if undefined
+        recipient_id: recipientId || null,  // ✅ Explicitly set to null if undefined
       };
+      console.log('📤 WebSocket: Sending message via WebSocket:', message);
       this.ws.send(JSON.stringify(message));
     } else {
-      console.error('WebSocket not connected');
+      console.error('❌ WebSocket not connected, readyState:', this.ws?.readyState);
     }
+  }
+
+  // Send event message (group chat)
+  sendEventMessage(eventId: string, content: string, messageType: 'text' | 'image' | 'location' | 'system' = 'text') {
+    console.log('📤 WebSocket: Sending event message:', { eventId, content, messageType });
+    this.sendMessage(content, eventId, null, messageType);
+  }
+
+  // Send direct message (individual chat)
+  sendDirectMessage(recipientId: string, content: string, messageType: 'text' | 'image' | 'location' | 'system' = 'text') {
+    console.log('📤 WebSocket: Sending direct message:', { recipientId, content, messageType });
+    this.sendMessage(content, null, recipientId, messageType);
   }
 
   onMessage(handler: (message: Message) => void) {
@@ -139,6 +157,7 @@ export class WebSocketService {
   }
 
   private notifyMessageHandlers(message: Message) {
+    console.log('📨 WebSocket: Notifying message handlers, message:', message.id, message.content);
     this.messageHandlers.forEach(handler => {
       try {
         handler(message);
@@ -149,6 +168,7 @@ export class WebSocketService {
   }
 
   private notifyConnectionHandlers(connected: boolean) {
+    console.log('🔌 WebSocket: Notifying connection handlers, connected:', connected);
     this.connectionHandlers.forEach(handler => {
       try {
         handler(connected);

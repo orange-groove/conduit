@@ -2,7 +2,28 @@ import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../contexts/AuthContext';
+import { useAtom } from 'jotai';
+import { openMapSettingsModalAtom } from '../stores/modalStore';
+
+// Map header right component
+const MapHeaderRight = () => {
+  const [, openModal] = useAtom(openMapSettingsModalAtom);
+  
+  return (
+    <TouchableOpacity
+      style={{ marginRight: 16 }}
+      onPress={() => {
+        console.log('🍔 Hamburger menu pressed');
+        openModal();
+      }}
+    >
+      <Ionicons name="menu" size={24} color="#007AFF" />
+    </TouchableOpacity>
+  );
+};
 
 // Auth Screens
 import LoginScreen from '../screens/auth/LoginScreen';
@@ -20,6 +41,7 @@ import ChatScreen from '../screens/messages/ChatScreen';
 import GroupChatScreen from '../screens/messages/GroupChatScreen';
 import MapScreen from '../screens/location/MapScreen';
 import VideoCallScreen from '../screens/video/VideoCallScreen';
+import EventAgendaScreen from '../screens/agenda/EventAgendaScreen';
 
 // Invitation Screens
 import MyInvitationsScreen from '../screens/invitations/MyInvitationsScreen';
@@ -36,6 +58,7 @@ export type RootStackParamList = {
   Events: undefined;
   CreateEvent: undefined;
   EventDetails: { eventId: string };
+  EventAgenda: { eventId: string; showAddModal?: boolean };
   Profile: undefined;
   UserProfile: { userId: string; userName?: string };
   Calendar: undefined;
@@ -74,9 +97,9 @@ const MainTabNavigator = () => {
         component={EventsScreen}
         options={{
           tabBarLabel: 'Events',
-          // tabBarIcon: ({ color, size }) => (
-          //   <Icon name="calendar" size={size} color={color} />
-          // ),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="calendar" size={size} color={color} />
+          ),
         }}
       />
       <Tab.Screen 
@@ -84,9 +107,9 @@ const MainTabNavigator = () => {
         component={MessagesScreen}
         options={{
           tabBarLabel: 'Messages',
-          // tabBarIcon: ({ color, size }) => (
-          //   <Icon name="message" size={size} color={color} />
-          // ),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="chatbubbles" size={size} color={color} />
+          ),
         }}
       />
       <Tab.Screen 
@@ -94,9 +117,9 @@ const MainTabNavigator = () => {
         component={CalendarScreen}
         options={{
           tabBarLabel: 'Calendar',
-          // tabBarIcon: ({ color, size }) => (
-          //   <Icon name="calendar-today" size={size} color={color} />
-          // ),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="calendar-outline" size={size} color={color} />
+          ),
         }}
       />
       <Tab.Screen 
@@ -104,9 +127,9 @@ const MainTabNavigator = () => {
         component={MyInvitationsScreen}
         options={{
           tabBarLabel: 'Invitations',
-          // tabBarIcon: ({ color, size }) => (
-          //   <Icon name="mail" size={size} color={color} />
-          // ),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="mail" size={size} color={color} />
+          ),
         }}
       />
       <Tab.Screen 
@@ -114,9 +137,9 @@ const MainTabNavigator = () => {
         component={ProfileScreen}
         options={{
           tabBarLabel: 'Profile',
-          // tabBarIcon: ({ color, size }) => (
-          //   <Icon name="person" size={size} color={color} />
-          // ),
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="person" size={size} color={color} />
+          ),
         }}
       />
     </Tab.Navigator>
@@ -142,6 +165,24 @@ const MainNavigator = () => {
         options={{ title: 'Event Details' }}
       />
       <Stack.Screen 
+        name="EventAgenda" 
+        component={EventAgendaScreen}
+        options={({ navigation }) => ({
+          title: 'Event Agenda',
+          headerRight: () => (
+            <TouchableOpacity
+              style={{ marginRight: 16 }}
+              onPress={() => {
+                // We'll need to pass this through navigation params
+                navigation.setParams({ showAddModal: true });
+              }}
+            >
+              <Ionicons name="add" size={24} color="#007AFF" />
+            </TouchableOpacity>
+          ),
+        })}
+      />
+      <Stack.Screen 
         name="Chat" 
         component={ChatScreen}
         options={{ title: 'Chat' }}
@@ -154,7 +195,10 @@ const MainNavigator = () => {
       <Stack.Screen 
         name="Map" 
         component={MapScreen}
-        options={{ title: 'Map' }}
+        options={{
+          title: 'Map',
+          headerRight: () => <MapHeaderRight />,
+        }}
       />
       <Stack.Screen 
         name="VideoCall" 

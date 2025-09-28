@@ -58,9 +58,7 @@ cd ios && pod install && cd ..
 
 # Run Fastlane
 echo "🏗️  Building and uploading to TestFlight..."
-cd ios
-fastlane beta
-cd ..
+fastlane ios beta
 
 echo "✅ TestFlight deployment completed!"
 echo "📱 Check your App Store Connect dashboard for the new build"

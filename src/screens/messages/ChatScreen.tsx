@@ -17,6 +17,7 @@ import { Message } from '../../types';
 import { apiClient } from '../../services/api';
 import { webSocketService } from '../../services/websocket';
 import { useAuth } from '../../contexts/AuthContext';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 type ChatScreenRouteProp = RouteProp<RootStackParamList, 'Chat'>;
 
@@ -83,9 +84,20 @@ const ChatScreen: React.FC = () => {
       // Set up message handler
       const unsubscribeMessage = webSocketService.onMessage((message) => {
         console.log('📨 ChatScreen: Received WebSocket message:', message);
+        console.log('📨 ChatScreen: Current params - eventId:', eventId, 'recipientId:', recipientId);
+        console.log('📨 ChatScreen: Message details - event_id:', message.event_id, 'recipient_id:', message.recipient_id, 'sender_id:', message.sender_id);
+        
         // Only add messages for this conversation
-        if ((eventId && message.event_id === eventId) || 
-            (recipientId && (message.sender_id === recipientId || message.recipient_id === recipientId))) {
+        const isEventMessage = eventId && message.event_id === eventId;
+        const isDirectMessage = recipientId && (
+          (message.sender_id === recipientId && message.recipient_id === user?.id) ||
+          (message.sender_id === user?.id && message.recipient_id === recipientId)
+        );
+        
+        console.log('📨 ChatScreen: Message match - isEventMessage:', isEventMessage, 'isDirectMessage:', isDirectMessage);
+        
+        if (isEventMessage || isDirectMessage) {
+          console.log('📨 ChatScreen: Adding message to conversation');
           setMessages(prev => {
             // Replace optimistic temp message if it matches (same sender and content)
             const tempIndex = prev.findIndex(m => m.id.startsWith('temp-') && m.content === message.content && m.sender_id === message.sender_id);
@@ -99,6 +111,8 @@ const ChatScreen: React.FC = () => {
             return [...prev, message];
           });
           scrollToEnd();
+        } else {
+          console.log('📨 ChatScreen: Message not for this conversation, ignoring');
         }
       });
 
@@ -195,7 +209,13 @@ const ChatScreen: React.FC = () => {
     try {
       // Send via WebSocket if connected, otherwise use HTTP
       if (webSocketService.isConnected()) {
-        webSocketService.sendMessage(messageContent, eventId, recipientId);
+        if (eventId) {
+          console.log('📤 ChatScreen: Sending event message via WebSocket');
+          webSocketService.sendEventMessage(eventId, messageContent);
+        } else if (recipientId) {
+          console.log('📤 ChatScreen: Sending direct message via WebSocket');
+          webSocketService.sendDirectMessage(recipientId, messageContent);
+        }
       } else {
         const message = await apiClient.sendMessage({
           content: messageContent,
@@ -239,18 +259,21 @@ const ChatScreen: React.FC = () => {
 
   if (isLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <Text>Loading messages...</Text>
-      </View>
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#F2F2F7' }} edges={['top']}>
+        <View style={styles.loadingContainer}>
+          <Text>Loading messages...</Text>
+        </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <KeyboardAvoidingView 
-      style={styles.container} 
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-    >
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#F2F2F7' }} edges={['top']}>
+      <KeyboardAvoidingView 
+        style={styles.container} 
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      >
       {renderConnectionStatus()}
       
       <FlatList
@@ -282,6 +305,7 @@ const ChatScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 };
 

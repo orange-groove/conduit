@@ -51,8 +51,7 @@ jobs:
         MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
         MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
       run: |
-        cd ios
-        fastlane beta
+        fastlane ios beta
         
     - name: Upload build artifacts
       uses: actions/upload-artifact@v4

@@ -23,7 +23,8 @@ import {
   UpdatePinRequest,
 } from '../types';
 
-const API_BASE_URL = 'http://10.0.0.86:8000/api/v1';
+export const API_BASE_URL = 'http://10.0.0.86:8000/api/v1';
+// const API_BASE_URL = 'https://conduit-service.onrender.com/api/v1';
 
 class ApiClient {
   private baseUrl: string;
@@ -46,6 +47,13 @@ class ApiClient {
       const refreshToken = await AsyncStorage.getItem('refresh_token');
       this.authToken = token;
       this.refreshToken = refreshToken;
+      
+      console.log('🔐 Tokens loaded from storage:', {
+        authToken: token ? 'Present' : 'Missing',
+        refreshToken: refreshToken ? 'Present' : 'Missing',
+        authTokenLength: token?.length || 0,
+        refreshTokenLength: refreshToken?.length || 0,
+      });
     } catch (error) {
       console.error('Error loading auth tokens:', error);
     }
@@ -119,31 +127,39 @@ class ApiClient {
     options: RequestInit = {}
   ): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`;
+    
+    // Skip authentication for public endpoints
+    const isPublicEndpoint = endpoint.includes('/auth/register') || 
+                           endpoint.includes('/auth/login') ||
+                           endpoint.includes('/auth/refresh');
+    
     const config: RequestInit = {
       ...options,
       headers: {
-        ...this.getHeaders(),
+        ...this.getHeaders(!isPublicEndpoint),
         ...options.headers,
       },
     };
 
     try {
-      // Ensure auth token is hydrated before making authenticated requests
-      const hasAuthHeader = !!(config.headers as any)?.Authorization;
-      if (!hasAuthHeader && !this.authToken) {
-        console.log('⏳ Auth token missing before request, hydrating from storage...');
-        await this.loadAuthTokens();
-        if (!this.authToken) {
-          console.log('⏳ Auth not ready: no token available yet');
-          const notReadyError = new Error('AUTH_NOT_READY');
-          (notReadyError as any).status = 0;
-          throw notReadyError;
+      // Only check auth token for authenticated endpoints
+      if (!isPublicEndpoint) {
+        const hasAuthHeader = !!(config.headers as any)?.Authorization;
+        if (!hasAuthHeader && !this.authToken) {
+          console.log('⏳ Auth token missing before request, hydrating from storage...');
+          await this.loadAuthTokens();
+          if (!this.authToken) {
+            console.log('⏳ Auth not ready: no token available yet');
+            const notReadyError = new Error('AUTH_NOT_READY');
+            (notReadyError as any).status = 0;
+            throw notReadyError;
+          }
+          // Rebuild headers with the newly loaded token
+          config.headers = {
+            ...this.getHeaders(),
+            ...options.headers,
+          } as any;
         }
-        // Rebuild headers with the newly loaded token
-        config.headers = {
-          ...this.getHeaders(),
-          ...options.headers,
-        } as any;
       }
 
       const response = await fetch(url, config);
@@ -153,6 +169,8 @@ class ApiClient {
         console.log('🔄 401 detected, attempting token refresh...');
         console.log('🔄 Current auth token:', this.authToken ? 'Present' : 'Missing');
         console.log('🔄 Current refresh token:', this.refreshToken ? 'Present' : 'Missing');
+        console.log('🔄 Request URL:', url);
+        console.log('🔄 Request method:', config.method || 'GET');
         
         try {
           const refreshed = await this.getRefreshToken();
@@ -184,8 +202,8 @@ class ApiClient {
             }
             return {} as T;
           } else {
-            console.log('❌ Token refresh failed, preserving tokens and returning 401');
-            const error = new Error('Authentication failed');
+            console.log('❌ Token refresh failed, but preserving tokens - user stays logged in');
+            const error = new Error('Authentication failed - please try again');
             (error as any).status = 401;
             throw error;
           }
@@ -339,8 +357,20 @@ class ApiClient {
     await this.clearAuthTokens();
   }
 
+  // Check if token is expired (similar to backend example)
+  isTokenExpired(): boolean {
+    // For now, we'll rely on 401 responses to detect expiry
+    // In a real app, you'd store and check the actual expiry time
+    return false;
+  }
+
   // Refresh token method
   async getRefreshToken(): Promise<boolean> {
+    console.log('🔄 getRefreshToken called - current state:', {
+      authToken: this.authToken ? 'Present' : 'Missing',
+      refreshToken: this.refreshToken ? 'Present' : 'Missing',
+    });
+    
     if (!this.refreshToken) {
       console.log('❌ No refresh token in memory; hydrating from storage...');
       await this.loadAuthTokens();
@@ -351,18 +381,25 @@ class ApiClient {
       console.log('✅ Refresh token loaded from storage');
     }
 
+    // If we don't have an access token, we can't refresh
+    if (!this.authToken) {
+      console.log('❌ No access token available for refresh');
+      return false;
+    }
+
     try {
       console.log('🔄 Attempting to refresh token...');
-      console.log('🔄 Refresh token value:', this.refreshToken.substring(0, 20) + '...');
+      console.log('🔄 Access token value:', this.authToken.substring(0, 20) + '...');
+      console.log('🔄 Refresh endpoint:', `${this.baseUrl}/auth/refresh`);
+      console.log('🔄 Full URL:', `${this.baseUrl}/auth/refresh`);
       
+      // Use the access token in Authorization header (as per backend example)
       const response = await fetch(`${this.baseUrl}/auth/refresh`, {
         method: 'POST',
         headers: {
+          'Authorization': `Bearer ${this.authToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          refresh_token: this.refreshToken,
-        }),
       });
 
       console.log('🔄 Refresh response status:', response.status);
@@ -370,13 +407,18 @@ class ApiClient {
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         console.log('❌ Token refresh failed:', response.status, errorData);
+        console.log('❌ Error details:', JSON.stringify(errorData, null, 2));
         
-        // If refresh endpoint doesn't exist (404) or token is invalid, clear tokens
-        if (response.status === 404 || response.status === 401) {
-          console.log('❌ Refresh endpoint not found or token invalid, clearing tokens');
+        // Only clear tokens if refresh token is actually invalid (401) or endpoint doesn't exist (404)
+        if (response.status === 401) {
+          console.log('❌ Refresh token is invalid - this means user needs to login again');
+          await this.clearAuthTokens();
+        } else if (response.status === 404) {
+          console.log('❌ Refresh endpoint not found - backend issue, clearing tokens');
           await this.clearAuthTokens();
         } else {
-          console.log('❌ Refresh failed with status:', response.status, 'but preserving tokens');
+          console.log('❌ Refresh failed with status:', response.status, 'but preserving tokens for retry');
+          // Don't clear tokens on other errors - might be temporary network issues
         }
         return false;
       }
@@ -389,6 +431,7 @@ class ApiClient {
       return true;
     } catch (error) {
       console.error('❌ Error refreshing token:', error);
+      // Don't clear tokens on network errors, just return false
       return false;
     }
   }
@@ -428,6 +471,12 @@ class ApiClient {
     });
   }
 
+  async removeEventParticipant(eventId: string, userId: string): Promise<void> {
+    return this.request<void>(`/events/${eventId}/participants/${userId}`, {
+      method: 'DELETE',
+    });
+  }
+
   async deleteEvent(eventId: string): Promise<void> {
     return this.request<void>(`/events/${eventId}`, {
       method: 'DELETE',
@@ -456,18 +505,77 @@ class ApiClient {
     });
   }
 
-  // Location
-  async updateLocation(data: LocationUpdateRequest): Promise<UserLocation> {
-    return this.request<UserLocation>('/location/update', {
+  // ✅ Optimized Location Methods (UPSERT-based)
+  
+  // Update user's current location (UPSERT - single record per user)
+  async updateCurrentLocation(locationData: {
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+    heading?: number;
+    speed?: number;
+  }): Promise<boolean> {
+    return this.request<boolean>('/location/update', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(locationData),
     });
   }
 
-  async getEventLocations(eventId: string): Promise<UserLocation[]> {
-    const locations = await this.request<UserLocation[]>(`/location/event/${eventId}`);
+  // Get user's current location
+  async getCurrentLocation(): Promise<UserLocation | null> {
+    return this.request<UserLocation | null>('/location/me');
+  }
+
+  // Toggle location sharing
+  async setLocationSharing(isShared: boolean): Promise<boolean> {
+    return this.request<boolean>('/location/sharing', {
+      method: 'POST',
+      body: JSON.stringify({ is_shared: isShared }),
+    });
+  }
+
+  // Legacy method for backward compatibility
+  async updateLocation(data: LocationUpdateRequest): Promise<UserLocation> {
+    console.log('⚠️ Using legacy updateLocation method - consider migrating to updateCurrentLocation');
+    
+    // Convert LocationUpdateRequest to UserLocation format that backend expects
+    const userLocation = {
+      id: `temp-${Date.now()}`, // Temporary ID - backend should generate real one
+      user_id: '', // Will be set by backend from auth token
+      event_id: data.event_id,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      accuracy: data.accuracy,
+      heading: data.heading,
+      speed: data.speed,
+      timestamp: new Date().toISOString(),
+    };
+    
+    return this.request<UserLocation>('/location/update', {
+      method: 'POST',
+      body: JSON.stringify(userLocation),
+    });
+  }
+
+  // ✅ Optimized: Get event participants' locations (only those sharing)
+  async getEventLocations(eventId: string): Promise<Array<{
+    user_id: string;
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+    heading?: number;
+    speed?: number;
+    timestamp: string;
+    is_shared: boolean;
+    user: {
+      id: string;
+      full_name: string;
+      avatar_url?: string;
+    };
+  }>> {
+    const locations = await this.request<Array<any>>(`/location/event/${eventId}`);
     try {
-      console.log('🌐 getEventLocations:', {
+      console.log('🌐 getEventLocations (optimized):', {
         eventId,
         count: Array.isArray(locations) ? locations.length : null,
         userIds: Array.isArray(locations) ? locations.map(l => l.user_id) : null,
@@ -489,35 +597,7 @@ class ApiClient {
     return this.request<UserLocation>(`/location/user/${userId}`);
   }
 
-  // Agenda
-  async createAgendaItem(data: CreateAgendaItemRequest): Promise<AgendaItem> {
-    return this.request<AgendaItem>('/agenda/', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async getEventAgenda(eventId: string): Promise<AgendaItem[]> {
-    return this.request<AgendaItem[]>(`/agenda/event/${eventId}`);
-  }
-
-  async getAgendaItem(agendaId: string): Promise<AgendaItem> {
-    return this.request<AgendaItem>(`/agenda/${agendaId}`);
-  }
-
-  async updateAgendaItem(agendaId: string, data: Partial<CreateAgendaItemRequest>): Promise<AgendaItem> {
-    return this.request<AgendaItem>(`/agenda/${agendaId}`, {
-      method: 'PUT',
-      body: JSON.stringify(data),
-    });
-  }
-
-  async deleteAgendaItem(agendaId: string): Promise<void> {
-    return this.request<void>(`/agenda/${agendaId}`, {
-      method: 'DELETE',
-    });
-  }
-
+ 
   async getUserCalendar(startDate: string, endDate: string): Promise<AgendaItem[]> {
     return this.request<AgendaItem[]>(`/agenda/user/calendar?start_date=${startDate}&end_date=${endDate}`);
   }
@@ -553,6 +633,12 @@ class ApiClient {
   async endVideoCall(callId: string): Promise<void> {
     return this.request<void>(`/video/${callId}/end`, {
       method: 'POST',
+    });
+  }
+
+  async removeParticipant(callId: string, userId: string): Promise<void> {
+    return this.request<void>(`/video/${callId}/participants/${userId}`, {
+      method: 'DELETE',
     });
   }
 
@@ -627,6 +713,33 @@ class ApiClient {
 
   async getEventParticipants(eventId: string): Promise<EventParticipants> {
     return this.request<EventParticipants>(`/invitations/event/${eventId}/participants`);
+  }
+
+  // Agenda methods
+  async getEventAgenda(eventId: string): Promise<AgendaItem[]> {
+    return this.request<AgendaItem[]>(`/agenda/event/${eventId}`);
+  }
+
+  async createAgendaItem(data: CreateAgendaItemRequest): Promise<AgendaItem> {
+    console.log('📅 API: Creating agenda item with data:', data);
+    console.log('📅 API: Serialized data:', JSON.stringify(data));
+    return this.request<AgendaItem>('/agenda/', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateAgendaItem(agendaId: string, data: Partial<CreateAgendaItemRequest>): Promise<AgendaItem> {
+    return this.request<AgendaItem>(`/agenda/${agendaId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteAgendaItem(agendaId: string): Promise<void> {
+    return this.request<void>(`/agenda/${agendaId}`, {
+      method: 'DELETE',
+    });
   }
 
   // User lookup by email (for invitations)

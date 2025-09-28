@@ -17,6 +17,7 @@ import { Message } from '../../types';
 import { apiClient } from '../../services/api';
 import { webSocketService } from '../../services/websocket';
 import { useAuth } from '../../contexts/AuthContext';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 type GroupChatScreenRouteProp = RouteProp<RootStackParamList, 'GroupChat'>;
 
@@ -57,6 +58,7 @@ const GroupChatScreen: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isConnected, setIsConnected] = useState(false);
   const [connectionTimeout, setConnectionTimeout] = useState(false);
+  const [lastMessageCheck, setLastMessageCheck] = useState(Date.now());
   
   const route = useRoute<GroupChatScreenRouteProp>();
   const navigation = useNavigation();
@@ -82,8 +84,10 @@ const GroupChatScreen: React.FC = () => {
       // Set up message handler
       const unsubscribeMessage = webSocketService.onMessage((message) => {
         console.log('📨 GroupChatScreen: Received WebSocket message:', message);
+        console.log('📨 GroupChatScreen: Message event_id:', message.event_id, 'Current eventId:', eventId);
         // Only add messages for this event
         if (message.event_id === eventId) {
+          console.log('📨 GroupChatScreen: Message matches event, adding to messages');
           setMessages(prev => {
             // Replace optimistic temp message if it matches (same sender and content)
             const tempIndex = prev.findIndex(m => m.id.startsWith('temp-') && m.content === message.content && m.sender_id === message.sender_id);
@@ -97,6 +101,8 @@ const GroupChatScreen: React.FC = () => {
             return [...prev, message];
           });
           scrollToEnd();
+        } else {
+          console.log('📨 GroupChatScreen: Message does not match event, ignoring');
         }
       });
 
@@ -111,19 +117,44 @@ const GroupChatScreen: React.FC = () => {
 
       // Set a timeout to show fallback message if connection takes too long
       const timeoutId = setTimeout(() => {
-        if (!isConnected) {
-          console.log('⏰ GroupChatScreen: WebSocket connection timeout');
+        const isWsConnected = webSocketService.isConnected();
+        console.log('⏰ GroupChatScreen: WebSocket connection timeout check - isConnected:', isConnected, 'wsConnected:', isWsConnected);
+        if (!isConnected && !isWsConnected) {
+          console.log('⏰ GroupChatScreen: WebSocket connection timeout - will use HTTP fallback');
           setConnectionTimeout(true);
         }
-      }, 5000); // 5 second timeout
+      }, 12000); // Increased to 12 seconds to match WebSocket timeout
+
+      // Force connection check after a delay for simulator issues
+      const forceCheckId = setTimeout(() => {
+        const isWsConnected = webSocketService.isConnected();
+        console.log('🔍 GroupChatScreen: Force checking WebSocket connection:', isWsConnected);
+        if (!isWsConnected && !connectionTimeout) {
+          console.log('🔄 GroupChatScreen: WebSocket not connected, attempting reconnection');
+          webSocketService.connect(user.id);
+        }
+      }, 3000);
 
       return () => {
         clearTimeout(timeoutId);
+        clearTimeout(forceCheckId);
         unsubscribeMessage();
         unsubscribeConnection();
       };
     }
   }, [eventId, user]);
+
+  // Periodic message refresh when WebSocket is not connected
+  useEffect(() => {
+    if (!isConnected && !isLoading) {
+      const interval = setInterval(() => {
+        console.log('🔄 GroupChatScreen: Refreshing messages due to WebSocket disconnect');
+        loadMessages();
+      }, 10000); // Refresh every 10 seconds when disconnected
+
+      return () => clearInterval(interval);
+    }
+  }, [isConnected, isLoading, eventId]);
 
   const loadMessages = async () => {
     try {
@@ -142,6 +173,7 @@ const GroupChatScreen: React.FC = () => {
   };
 
   const sendMessage = async () => {
+    console.log('📤 GroupChatScreen: sendMessage called with:', { newMessage: newMessage.trim(), user: user?.id });
     if (!newMessage.trim() || !user) return;
 
     const messageContent = newMessage.trim();
@@ -163,14 +195,20 @@ const GroupChatScreen: React.FC = () => {
 
     try {
       // Send via WebSocket if connected, otherwise use HTTP
-      if (webSocketService.isConnected()) {
-        webSocketService.sendMessage(messageContent, eventId);
-      } else {
+      const isWsConnected = webSocketService.isConnected();
+      console.log('📤 GroupChatScreen: WebSocket connected:', isWsConnected);
+      
+        if (isWsConnected) {
+          console.log('📤 GroupChatScreen: Sending event message via WebSocket');
+          webSocketService.sendEventMessage(eventId, messageContent);
+        } else {
+        console.log('📤 GroupChatScreen: WebSocket not connected, using HTTP fallback');
         const message = await apiClient.sendMessage({
           content: messageContent,
           message_type: 'text',
           event_id: eventId,
         });
+        console.log('📤 GroupChatScreen: HTTP message sent successfully:', message.id);
         // Replace optimistic temp with server message
         setMessages(prev => {
           const idx = prev.findIndex(m => m.id === tempId);
@@ -207,18 +245,21 @@ const GroupChatScreen: React.FC = () => {
 
   if (isLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <Text>Loading messages...</Text>
-      </View>
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#F2F2F7' }} edges={['top']}>
+        <View style={styles.loadingContainer}>
+          <Text>Loading messages...</Text>
+        </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <KeyboardAvoidingView 
-      style={styles.container} 
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-    >
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#F2F2F7' }} edges={['top']}>
+      <KeyboardAvoidingView 
+        style={styles.container} 
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      >
       {renderConnectionStatus()}
       
       <FlatList
@@ -250,6 +291,7 @@ const GroupChatScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 };
 

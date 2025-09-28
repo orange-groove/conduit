@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
-import { Platform, Alert } from 'react-native';
+import { Alert } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiClient } from './api';
 import { UserLocation, EventUserLocation } from '../types';
 
@@ -45,7 +46,7 @@ if (TaskManager) {
           speed: location.coords.speed,
         };
         
-        // Update server in background
+        // Update server in background (using correct format)
         try {
           await apiClient.updateLocation({
             latitude: locationData.latitude,
@@ -70,6 +71,9 @@ class LocationService {
   private locationHandlers: Set<(location: LocationCoordinates) => void> = new Set();
   private isTracking = false;
   private currentEventId: string | null = null;
+  private lastLocation: LocationCoordinates | null = null;
+  private lastUpdateTime: number = 0;
+  private isSharing = false; // ✅ Location sharing state
 
   async requestLocationPermission(): Promise<boolean> {
     try {
@@ -164,8 +168,8 @@ class LocationService {
         // Start background location tracking
         await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
           accuracy: Location.Accuracy.Balanced,
-          timeInterval: 30000, // Update every 30 seconds in background
-          distanceInterval: 50, // Update if moved 50 meters
+          timeInterval: 300000, // ✅ 5 minutes in background (reduced frequency)
+          distanceInterval: 200, // ✅ 200 meters (reduced sensitivity)
           foregroundService: {
             notificationTitle: 'Conduit Location Tracking',
             notificationBody: 'Tracking your location for event participants',
@@ -180,9 +184,9 @@ class LocationService {
       // Start foreground location tracking
       this.watchId = await Location.watchPositionAsync(
         {
-          accuracy: Location.Accuracy.High,
-          timeInterval: 10000, // Update every 10 seconds
-          distanceInterval: 10, // Update if moved 10 meters
+          accuracy: Location.Accuracy.Balanced, // ✅ Reduced accuracy for efficiency
+          timeInterval: 60000, // ✅ 1 minute (reduced frequency)
+          distanceInterval: 50, // ✅ 50 meters (reduced sensitivity)
         },
         (location) => {
           const { latitude, longitude, accuracy, heading, speed } = location.coords;
@@ -194,13 +198,18 @@ class LocationService {
             speed: speed || undefined,
           };
 
-          console.log('📍 Location update:', { latitude, longitude, accuracy });
+          // ✅ Smart filtering to reduce unnecessary updates
+          if (this.shouldUpdateLocation(locationData)) {
+            console.log('📍 Location update (filtered):', { latitude, longitude, accuracy });
+            
+            // Notify handlers
+            this.notifyLocationHandlers(locationData);
 
-          // Notify handlers
-          this.notifyLocationHandlers(locationData);
-
-          // Update server
-          this.updateServerLocation(locationData, eventId);
+            // Update server
+            this.updateServerLocation(locationData, eventId);
+          } else {
+            console.log('📍 Location update skipped (filtered out)');
+          }
         }
       );
 
@@ -238,8 +247,12 @@ class LocationService {
     }
   }
 
+  // ✅ Backward compatible location update (works with current backend)
   private async updateServerLocation(location: LocationCoordinates, eventId?: string) {
     try {
+      console.log('🌐 Updating server location:', location);
+      
+      // Use the existing apiClient method with LocationUpdateRequest format
       await apiClient.updateLocation({
         latitude: location.latitude,
         longitude: location.longitude,
@@ -248,8 +261,9 @@ class LocationService {
         speed: location.speed,
         event_id: eventId,
       });
+      console.log('✅ Current location updated successfully');
     } catch (error) {
-      console.error('Error updating server location:', error);
+      console.error('❌ Error updating server location:', error);
     }
   }
 
@@ -287,9 +301,10 @@ class LocationService {
 
   async getEventLatestUserLocations(eventId: string): Promise<EventUserLocation[]> {
     try {
+      // ✅ Use current backend endpoint (backward compatible)
       const data = await apiClient.getEventLatestUserLocations(eventId);
       try {
-        console.log('📦 locationService.getEventLatestUserLocations:', {
+        console.log('📦 locationService.getEventLatestUserLocations (current backend):', {
           eventId,
           count: Array.isArray(data) ? data.length : null,
           users: Array.isArray(data) ? data.map(d => d.user.id) : null,
@@ -313,6 +328,72 @@ class LocationService {
 
   isLocationTrackingActive(): boolean {
     return this.isTracking;
+  }
+
+  // ✅ Location Sharing Methods
+  
+  // ✅ Backward compatible location sharing (works with current backend)
+  
+  // Get current location sharing status (simulated for now)
+  async getLocationSharingStatus(): Promise<boolean> {
+    try {
+      // For now, assume sharing is enabled if location tracking is active
+      // This will be replaced when backend supports location sharing
+      this.isSharing = this.isTracking;
+      console.log('🔒 Location sharing status (simulated):', this.isSharing);
+      return this.isSharing;
+    } catch (error) {
+      console.error('❌ Error getting location sharing status:', error);
+      return false;
+    }
+  }
+
+  // Toggle location sharing (simulated for now)
+  async setLocationSharing(isShared: boolean): Promise<boolean> {
+    try {
+      console.log('🔒 Setting location sharing (simulated):', isShared);
+      
+      if (isShared && !this.isTracking) {
+        // Start location tracking when sharing is enabled
+        const success = await this.startLocationTracking();
+        if (!success) {
+          console.log('❌ Failed to start location tracking for sharing');
+          return false;
+        }
+      } else if (!isShared && this.isTracking) {
+        // Stop location tracking when sharing is disabled
+        await this.stopLocationTracking();
+      }
+      
+      this.isSharing = isShared;
+      console.log('✅ Location sharing updated (simulated):', isShared);
+      return true;
+    } catch (error) {
+      console.error('❌ Error setting location sharing:', error);
+      return false;
+    }
+  }
+
+  // Get user's current location (simulated for now)
+  async getCurrentUserLocation(): Promise<LocationCoordinates | null> {
+    try {
+      // For now, return the last known location from tracking
+      if (this.lastLocation) {
+        return this.lastLocation;
+      }
+      
+      // Fallback to getting current location
+      const location = await this.getCurrentLocation();
+      return location;
+    } catch (error) {
+      console.error('❌ Error getting current location:', error);
+      return null;
+    }
+  }
+
+  // Check if location sharing is enabled
+  isLocationSharing(): boolean {
+    return this.isSharing;
   }
 
   async hasBackgroundLocationPermission(): Promise<boolean> {
@@ -350,6 +431,76 @@ class LocationService {
 
   private toRadians(degrees: number): number {
     return degrees * (Math.PI / 180);
+  }
+
+  // ✅ Smart location filtering to reduce database load
+  private shouldUpdateLocation(newLocation: LocationCoordinates): boolean {
+    const now = Date.now();
+    
+    // Always update if no previous location
+    if (!this.lastLocation) {
+      this.lastLocation = newLocation;
+      this.lastUpdateTime = now;
+      return true;
+    }
+    
+    // Time-based filtering: minimum 2 minutes between updates
+    const timeSinceLastUpdate = now - this.lastUpdateTime;
+    if (timeSinceLastUpdate < 120000) { // 2 minutes
+      return false;
+    }
+    
+    // Distance-based filtering: minimum 100 meters movement
+    const distance = this.calculateDistance(
+      this.lastLocation.latitude,
+      this.lastLocation.longitude,
+      newLocation.latitude,
+      newLocation.longitude
+    );
+    
+    if (distance < 0.1) { // 100 meters
+      return false;
+    }
+    
+    // Accuracy filtering: only update if accuracy is reasonable
+    if (newLocation.accuracy && newLocation.accuracy > 100) { // 100 meters accuracy threshold
+      return false;
+    }
+    
+    // Update successful - store new location
+    this.lastLocation = newLocation;
+    this.lastUpdateTime = now;
+    return true;
+  }
+
+  // Initialize automatic location tracking
+  async initialize(): Promise<void> {
+    try {
+      console.log('🚀 LocationService: Initializing automatic location tracking...');
+      
+      // Check if already tracking
+      if (this.isTracking) {
+        console.log('📍 LocationService: Already tracking, skipping initialization');
+        return;
+      }
+      
+      // Request permissions first
+      const hasPermission = await this.requestLocationPermission();
+      if (!hasPermission) {
+        console.log('❌ LocationService: Permission denied, cannot start automatic tracking');
+        return;
+      }
+      
+      // Start tracking automatically
+      const success = await this.startLocationTracking();
+      if (success) {
+        console.log('✅ LocationService: Automatic location tracking initialized successfully');
+      } else {
+        console.log('⚠️ LocationService: Failed to initialize automatic location tracking');
+      }
+    } catch (error) {
+      console.error('❌ LocationService: Error initializing automatic location tracking:', error);
+    }
   }
 }
 

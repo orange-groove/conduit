@@ -12,12 +12,14 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { apiClient } from '../../services/api';
 import { EventInvitation } from '../../types';
+import { useQueryClient } from '@tanstack/react-query';
 
 const MyInvitationsScreen: React.FC = () => {
   const [invitations, setInvitations] = useState<EventInvitation[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const { user } = useAuth();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     loadInvitations();
@@ -62,6 +64,11 @@ const MyInvitationsScreen: React.FC = () => {
             : inv
         )
       );
+
+      // If accepted, refresh the events list to show the new event
+      if (response === 'accepted') {
+        queryClient.invalidateQueries({ queryKey: ['events'] });
+      }
 
       Alert.alert(
         'Success',

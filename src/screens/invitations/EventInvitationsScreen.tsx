@@ -179,6 +179,33 @@ const EventInvitationsScreen: React.FC = () => {
     }
   };
 
+  const handleRemoveParticipant = async (participantId: string, participantName: string) => {
+    Alert.alert(
+      'Remove Participant',
+      `Are you sure you want to remove ${participantName} from this event?`,
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await apiClient.removeEventParticipant(eventId, participantId);
+              Alert.alert('Success', 'Participant removed successfully');
+              loadParticipants(); // Refresh the list
+            } catch (error) {
+              console.error('Error removing participant:', error);
+              Alert.alert('Error', 'Failed to remove participant');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-US', {
       month: 'short',
@@ -214,21 +241,21 @@ const EventInvitationsScreen: React.FC = () => {
   };
 
   const renderParticipant = ({ item }: { item: User }) => (
-    <TouchableOpacity 
-      style={styles.participantCard}
-      onPress={() => {
-        // Don't navigate to your own profile
-        if (item.id === user?.id) {
-          navigation.navigate('Main', { screen: 'Profile' });
-        } else {
-          navigation.navigate('UserProfile', { 
-            userId: item.id, 
-            userName: item.full_name 
-          });
-        }
-      }}
-    >
-      <View style={styles.participantInfo}>
+    <View style={styles.participantCard}>
+      <TouchableOpacity 
+        style={styles.participantInfo}
+        onPress={() => {
+          // Don't navigate to your own profile
+          if (item.id === user?.id) {
+            navigation.navigate('Main', { screen: 'Profile' });
+          } else {
+            navigation.navigate('UserProfile', { 
+              userId: item.id, 
+              userName: item.full_name 
+            });
+          }
+        }}
+      >
         <View style={styles.avatar}>
           <Text style={styles.avatarText}>
             {item.full_name.charAt(0).toUpperCase()}
@@ -238,11 +265,36 @@ const EventInvitationsScreen: React.FC = () => {
           <Text style={styles.participantName}>{item.full_name}</Text>
           <Text style={styles.participantEmail}>{item.email}</Text>
         </View>
+      </TouchableOpacity>
+      
+      <View style={styles.participantActions}>
+        <View style={styles.participantStatus}>
+          <Text style={styles.statusText}>Participant</Text>
+        </View>
+        
+        {/* Remove button for event owner */}
+        {(() => {
+          // For now, show remove button for all participants except yourself
+          // TODO: Add proper event owner check when backend provides event details
+          const isNotSelf = item.id !== user?.id;
+          const shouldShow = isNotSelf;
+          console.log('🔍 Remove button debug:', {
+            isNotSelf,
+            shouldShow,
+            userId: user?.id,
+            itemId: item.id
+          });
+          return shouldShow;
+        })() && (
+          <TouchableOpacity
+            style={styles.removeButton}
+            onPress={() => handleRemoveParticipant(item.id, item.full_name)}
+          >
+            <Text style={styles.removeButtonText}>✕</Text>
+          </TouchableOpacity>
+        )}
       </View>
-      <View style={styles.participantStatus}>
-        <Text style={styles.statusText}>Participant</Text>
-      </View>
-    </TouchableOpacity>
+    </View>
   );
 
   const renderInvitation = ({ item }: { item: EventInvitation }) => (
@@ -304,7 +356,14 @@ const EventInvitationsScreen: React.FC = () => {
       <FlatList
         data={[
           ...(participants?.participants || []).map(p => ({ ...p, type: 'participant' })),
-          ...(participants?.invitations || []).map(i => ({ ...i, type: 'invitation' })),
+          // Also show accepted invitations as participants
+          ...(participants?.invitations || [])
+            .filter(inv => inv.status === 'accepted' && inv.invitee)
+            .map(inv => ({ ...inv.invitee, type: 'participant' })),
+          // Show pending/declined invitations separately
+          ...(participants?.invitations || [])
+            .filter(inv => inv.status !== 'accepted')
+            .map(i => ({ ...i, type: 'invitation' })),
         ]}
         renderItem={({ item }) => {
           if (item.type === 'participant') {
@@ -746,6 +805,24 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#666666',
     fontStyle: 'italic',
+  },
+  participantActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  removeButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#FF3B30',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  removeButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: 'bold',
   },
 });
 

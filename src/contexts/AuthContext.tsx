@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { User, LoginRequest, RegisterRequest } from '../types';
 import { apiClient } from '../services/api';
+import { locationService } from '../services/location';
 
 interface AuthContextType {
   user: User | null;
@@ -32,13 +33,32 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       const currentUser = await apiClient.getCurrentUser();
       console.log('✅ User is authenticated:', currentUser.email);
       setUser(currentUser);
+      
+      // Start automatic location tracking for authenticated user
+      console.log('📍 Starting automatic location tracking for user:', currentUser.id);
+      await startAutomaticLocationTracking();
     } catch (error) {
       console.log('❌ No authenticated user found:', error);
       console.log('❌ AuthContext: Setting user to null');
       setUser(null);
+      
+      // Stop location tracking when user is not authenticated
+      console.log('📍 Stopping location tracking - user not authenticated');
+      await locationService.stopLocationTracking();
     } finally {
       setIsLoading(false);
       console.log('🔍 AuthContext: Authentication check complete, isLoading = false');
+    }
+  };
+
+  const startAutomaticLocationTracking = async () => {
+    try {
+      console.log('📍 AuthContext: Starting automatic location tracking...');
+      
+      // Use the new initialize method
+      await locationService.initialize();
+    } catch (error) {
+      console.error('❌ AuthContext: Error starting automatic location tracking:', error);
     }
   };
 
@@ -60,6 +80,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       setIsLoading(true);
       await apiClient.login(credentials);
       await loadUser();
+      
+      // Start location tracking after successful login
+      console.log('📍 Login successful - starting location tracking');
+      await startAutomaticLocationTracking();
     } catch (error) {
       setIsLoading(false);
       throw error;
@@ -103,6 +127,10 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const logout = async () => {
     try {
+      // Stop location tracking when user logs out
+      console.log('📍 Logout - stopping location tracking');
+      await locationService.stopLocationTracking();
+      
       await apiClient.logout();
       setUser(null);
     } catch (error) {

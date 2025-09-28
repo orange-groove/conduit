@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Alert,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { RouteProp } from '@react-navigation/native';
@@ -72,7 +73,22 @@ const EventDetailsScreen: React.FC = () => {
     } catch (error) {
       console.error('❌ Error getting video call:', error);
       if ((error as any)?.status === 404) {
-        Alert.alert('Video Call Not Available', 'No video call has been created for this event yet.');
+        if (isCreator) {
+          // Only the event creator can create a video call
+          try {
+            console.log('📞 Creating video call for event...');
+            const newCall = await apiClient.createVideoCall(eventId, true);
+            console.log('📞 Created video call:', newCall.id);
+            navigation.navigate('VideoCall', { callId: newCall.id });
+          } catch (createError) {
+            console.error('❌ Error creating video call:', createError);
+            Alert.alert('Error', 'Failed to create video call for this event.');
+          }
+        } else {
+          Alert.alert('Video Call Not Available', 'No video call has been created for this event yet. Only the event creator can start a video call.');
+        }
+      } else if ((error as any)?.status === 403 || (error as any)?.message?.includes('Access denied')) {
+        Alert.alert('Access Denied', 'You are not a participant in this event. Please make sure you have accepted the event invitation.');
       } else {
         Alert.alert('Error', `Failed to join video call: ${error instanceof Error ? error.message : 'Unknown error'}`);
       }
@@ -137,29 +153,44 @@ const EventDetailsScreen: React.FC = () => {
         <Text style={styles.sectionTitle}>Actions</Text>
         
         <TouchableOpacity style={styles.actionButton} onPress={handleOpenChat}>
-          <Text style={styles.actionButtonText}>💬 Group Chat</Text>
+          <View style={styles.actionButtonContent}>
+            <Ionicons name="chatbubbles" size={24} color="#007AFF" />
+            <Text style={styles.actionButtonText}>Group Chat</Text>
+          </View>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.actionButton} onPress={handleOpenMap}>
-          <Text style={styles.actionButtonText}>🗺️ View Map</Text>
+          <View style={styles.actionButtonContent}>
+            <Ionicons name="map" size={24} color="#007AFF" />
+            <Text style={styles.actionButtonText}>View Map</Text>
+          </View>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.actionButton} onPress={handleStartVideoCall}>
-          <Text style={styles.actionButtonText}>📹 Join Event Video Call</Text>
+          <View style={styles.actionButtonContent}>
+            <Ionicons name="videocam" size={24} color="#007AFF" />
+            <Text style={styles.actionButtonText}>Join Video Call</Text>
+          </View>
         </TouchableOpacity>
 
         <TouchableOpacity 
           style={styles.actionButton}
-          onPress={() => navigation.navigate('Calendar')}
+          onPress={() => navigation.navigate('EventAgenda', { eventId })}
         >
-          <Text style={styles.actionButtonText}>📅 View Agenda</Text>
+          <View style={styles.actionButtonContent}>
+            <Ionicons name="calendar" size={24} color="#007AFF" />
+            <Text style={styles.actionButtonText}>View Agenda</Text>
+          </View>
         </TouchableOpacity>
 
         <TouchableOpacity 
           style={styles.actionButton}
           onPress={() => navigation.navigate('EventInvitations', { eventId })}
         >
-          <Text style={styles.actionButtonText}>👥 Manage Participants</Text>
+          <View style={styles.actionButtonContent}>
+            <Ionicons name="people" size={24} color="#007AFF" />
+            <Text style={styles.actionButtonText}>Manage Participants</Text>
+          </View>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -258,12 +289,17 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
+  },
+  actionButtonContent: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   actionButtonText: {
     fontSize: 16,
     fontWeight: '500',
     color: '#007AFF',
+    marginLeft: 12,
   },
 });
 

@@ -13,7 +13,7 @@ import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { RootStackParamList } from '../../navigation/AppNavigator';
-import { apiClient } from '../../services/api';
+import { useCreateEvent } from '../../hooks/useApi';
 
 type CreateEventScreenNavigationProp = StackNavigationProp<RootStackParamList, 'CreateEvent'>;
 
@@ -26,9 +26,9 @@ const CreateEventScreen: React.FC = () => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [showStartDatePicker, setShowStartDatePicker] = useState(false);
   const [showEndDatePicker, setShowEndDatePicker] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
 
   const navigation = useNavigation<CreateEventScreenNavigationProp>();
+  const createEventMutation = useCreateEvent();
 
   const handleCreateEvent = async () => {
     if (!title.trim()) {
@@ -41,25 +41,24 @@ const CreateEventScreen: React.FC = () => {
       return;
     }
 
-    try {
-      setIsLoading(true);
-      await apiClient.createEvent({
-        title: title.trim(),
-        description: description.trim() || undefined,
-        start_date: startDate.toISOString(),
-        end_date: endDate.toISOString(),
-        location: location.trim() || undefined,
-        is_private: isPrivate,
-      });
-
-      Alert.alert('Success', 'Event created successfully!', [
-        { text: 'OK', onPress: () => navigation.goBack() }
-      ]);
-    } catch (error) {
-      Alert.alert('Error', 'Failed to create event');
-    } finally {
-      setIsLoading(false);
-    }
+    createEventMutation.mutate({
+      title: title.trim(),
+      description: description.trim() || undefined,
+      start_date: startDate.toISOString(),
+      end_date: endDate.toISOString(),
+      location: location.trim() || undefined,
+      is_private: isPrivate,
+    }, {
+      onSuccess: () => {
+        Alert.alert('Success', 'Event created successfully!', [
+          { text: 'OK', onPress: () => navigation.goBack() }
+        ]);
+      },
+      onError: (error) => {
+        Alert.alert('Error', 'Failed to create event');
+        console.error('Create event error:', error);
+      }
+    });
   };
 
   const formatDateTime = (date: Date) => {
@@ -172,12 +171,12 @@ const CreateEventScreen: React.FC = () => {
         </Text>
 
         <TouchableOpacity
-          style={[styles.createButton, isLoading && styles.buttonDisabled]}
+          style={[styles.createButton, createEventMutation.isPending && styles.buttonDisabled]}
           onPress={handleCreateEvent}
-          disabled={isLoading}
+          disabled={createEventMutation.isPending}
         >
           <Text style={styles.createButtonText}>
-            {isLoading ? 'Creating...' : 'Create Event'}
+            {createEventMutation.isPending ? 'Creating...' : 'Create Event'}
           </Text>
         </TouchableOpacity>
       </View>

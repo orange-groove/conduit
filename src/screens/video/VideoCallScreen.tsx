@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,8 @@ import { RootStackParamList } from '../../navigation/AppNavigator';
 import { VideoCall } from '../../types';
 import { apiClient } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
-import { webrtcService } from '../../services/webrtc';
+import { videoCallManager, RemoteParticipant } from '../../services/VideoCallManager';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 type VideoCallScreenRouteProp = RouteProp<RootStackParamList, 'VideoCall'>;
 
@@ -27,13 +28,29 @@ const VideoCallScreen: React.FC = () => {
   const [callDuration, setCallDuration] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [localStream, setLocalStream] = useState<any>(null);
-  const [remoteStream, setRemoteStream] = useState<any>(null);
+  const [remoteStreams, setRemoteStreams] = useState<Map<string, RemoteParticipant>>(new Map());
   const [connectionState, setConnectionState] = useState('disconnected');
+  const [participantUsers, setParticipantUsers] = useState<Map<string, any>>(new Map());
   
   const route = useRoute<VideoCallScreenRouteProp>();
   const navigation = useNavigation();
   const { user } = useAuth();
   const { callId } = route.params;
+
+  // Fetch user information for a participant
+  const fetchParticipantUser = async (userId: string) => {
+    try {
+      const userData = await apiClient.getUserById(userId);
+      console.log('👤 Fetched user data for', userId, ':', JSON.stringify(userData, null, 2));
+      setParticipantUsers(prev => {
+        const newMap = new Map(prev);
+        newMap.set(userId, userData);
+        return newMap;
+      });
+    } catch (error) {
+      console.error('❌ Error fetching participant user:', error);
+    }
+  };
 
   useEffect(() => {
     initializeVideoCall();
@@ -57,27 +74,75 @@ const VideoCallScreen: React.FC = () => {
       // Load call data
       await loadCall();
       
-      // Initialize WebRTC
-      console.log('🎥 Initializing video call...');
-      try {
-        const stream = await webrtcService.initializeLocalStream();
+      // Set up VideoCallManager event handlers
+      videoCallManager.onLocalStream = (stream) => {
+        console.log('📺 Local stream received');
         setLocalStream(stream);
-        console.log('✅ Local stream initialized');
-      } catch (webrtcError) {
-        console.error('❌ WebRTC initialization failed:', webrtcError);
-        throw new Error(`Camera/microphone access denied or not available: ${webrtcError instanceof Error ? webrtcError.message : 'Unknown error'}`);
-      }
-      
-      // Set up WebRTC event handlers
-      webrtcService.onConnectionStateChange = (state) => {
-        console.log('🔗 Connection state changed:', state);
-        setConnectionState(state);
       };
       
-      // Create peer connection
-      console.log('🔗 Creating peer connection...');
-      await webrtcService.createPeerConnection();
-      console.log('✅ Peer connection created');
+      videoCallManager.onRemoteStream = (userId, stream) => {
+        console.log('📺 Remote stream received from:', userId);
+        setRemoteStreams(prev => {
+          const newMap = new Map(prev);
+          newMap.set(userId, {
+            userId,
+            stream,
+            isMuted: false,
+            isVideoEnabled: true,
+          });
+          return newMap;
+        });
+      };
+      
+      videoCallManager.onRemoteStreamRemoved = (userId) => {
+        console.log('📺 Remote stream removed for:', userId);
+        setRemoteStreams(prev => {
+          const newMap = new Map(prev);
+          newMap.delete(userId);
+          return newMap;
+        });
+      };
+      
+        videoCallManager.onParticipantJoined = (userId) => {
+          console.log('👤 Participant joined:', userId);
+          console.log('👤 About to fetch user data for participant:', userId);
+          // Fetch user information for the new participant
+          fetchParticipantUser(userId);
+        };
+      
+      videoCallManager.onParticipantLeft = (userId) => {
+        console.log('👤 Participant left:', userId);
+        // Clean up participant user data
+        setParticipantUsers(prev => {
+          const newMap = new Map(prev);
+          newMap.delete(userId);
+          return newMap;
+        });
+      };
+      
+      videoCallManager.onConnectionStateChange = (userId, state) => {
+        console.log('🔗 Connection state changed for', userId, ':', state);
+        if (state === 'connected') {
+          setConnectionState('connected');
+        }
+      };
+      
+      videoCallManager.onError = (error) => {
+        console.error('❌ VideoCallManager error:', error);
+        Alert.alert('Video Call Error', error.message);
+      };
+      
+      // Initialize the video call
+      // Construct WebSocket URL directly to avoid import issues
+      const baseUrl = 'http://10.0.0.86:8000/api/v1';
+      const websocketUrl = baseUrl.replace('https://', 'wss://').replace('http://', 'ws://') + `/video/ws/${callId}/${user?.id}`;
+      console.log('🔌 WebSocket URL:', websocketUrl);
+      
+      await videoCallManager.initializeCall({
+        callId,
+        userId: user?.id || '',
+        websocketUrl,
+      });
       
       console.log('✅ Video call initialized successfully');
     } catch (error) {
@@ -104,23 +169,25 @@ const VideoCallScreen: React.FC = () => {
       
       setCall(callData);
       
-      // Join the call if not already a participant
-      if (!callData.participants.includes(user?.id || '')) {
-        console.log('📞 Joining video call...');
+      // Always try to join the call - the backend will handle duplicate joins
+      console.log('📞 Joining video call...');
+      try {
         await apiClient.joinVideoCall(callId);
         console.log('✅ Successfully joined video call');
-      } else {
-        console.log('📞 Already a participant in this call');
+        
+        // Reload the call data to get updated participants list
+        const updatedCallData = await apiClient.getVideoCall(callId);
+        setCall(updatedCallData);
+      } catch (joinError) {
+        console.log('⚠️ Join call failed, but continuing with existing call data:', joinError);
+        // Continue with the existing call data even if join fails
       }
     } catch (error) {
       console.error('❌ Error loading video call:', error);
       console.error('❌ Error details:', JSON.stringify(error, null, 2));
       
-      // Check if it's a 404 (endpoint not found) or other specific errors
-      if ((error as any)?.status === 404) {
-        Alert.alert('Video Call Not Available', 'Video calling is not yet implemented on the backend. This feature will be available soon.');
-      } else if ((error as any)?.status === 401) {
-        Alert.alert('Authentication Error', 'Please log in again to use video calling.');
+      if ((error as any)?.status === 403 || (error as any)?.message?.includes('Access denied')) {
+        Alert.alert('Access Denied', 'You are not a participant in this video call. Please make sure you are part of the event.');
       } else {
         Alert.alert('Error', `Failed to load video call: ${error instanceof Error ? error.message : 'Unknown error'}`);
       }
@@ -143,21 +210,72 @@ const VideoCallScreen: React.FC = () => {
     }
   };
 
+  const handleRemoveParticipant = async (participantId: string) => {
+    try {
+      // Show confirmation dialog
+      Alert.alert(
+        'Remove Participant',
+        'Are you sure you want to remove this participant from the call?',
+        [
+          {
+            text: 'Cancel',
+            style: 'cancel',
+          },
+          {
+            text: 'Remove',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                // Remove from backend
+                await apiClient.removeParticipant(callId, participantId);
+                
+                // Remove from local state
+                videoCallManager.removeParticipant(participantId);
+                
+                // Remove from UI state
+                setRemoteStreams(prev => {
+                  const newMap = new Map(prev);
+                  newMap.delete(participantId);
+                  return newMap;
+                });
+                
+                setParticipantUsers(prev => {
+                  const newMap = new Map(prev);
+                  newMap.delete(participantId);
+                  return newMap;
+                });
+                
+                console.log(`✅ Participant ${participantId} removed successfully`);
+              } catch (error) {
+                console.error('❌ Error removing participant:', error);
+                Alert.alert('Error', 'Failed to remove participant');
+              }
+            },
+          },
+        ]
+      );
+    } catch (error) {
+      console.error('❌ Error showing remove dialog:', error);
+    }
+  };
+
   const toggleMute = () => {
-    const newMuteState = webrtcService.toggleAudio();
-    setIsMuted(!newMuteState);
+    videoCallManager.toggleMute();
+    setIsMuted(!isMuted);
+    console.log('🔇 Mute toggled:', !isMuted);
   };
 
   const toggleVideo = () => {
-    const newVideoState = webrtcService.toggleVideo();
-    setIsVideoEnabled(newVideoState);
+    videoCallManager.toggleVideo();
+    setIsVideoEnabled(!isVideoEnabled);
+    console.log('📹 Video toggled:', !isVideoEnabled);
   };
 
   const cleanup = async () => {
     try {
-      await webrtcService.cleanup();
+      await videoCallManager.leaveCall();
       setLocalStream(null);
-      setRemoteStream(null);
+      setRemoteStreams(new Map());
     } catch (error) {
       console.error('Error during cleanup:', error);
     }
@@ -176,35 +294,50 @@ const VideoCallScreen: React.FC = () => {
 
   if (isLoading || !call) {
     return (
-      <View style={styles.loadingContainer}>
-        <Text style={styles.loadingText}>Connecting...</Text>
-      </View>
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#000000' }} edges={['top']}>
+        <View style={styles.loadingContainer}>
+          <Text style={styles.loadingText}>Connecting...</Text>
+        </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#000000' }} edges={['top']}>
+      <View style={styles.container}>
       {/* Video Grid - Real WebRTC video streams */}
       <View style={styles.videoContainer}>
-        {/* Remote Video */}
-        <View style={styles.remoteVideo}>
-          {remoteStream ? (
-            <RTCView
-              style={styles.remoteVideoStream}
-              streamURL={remoteStream.toURL()}
-              mirror={false}
-              objectFit="cover"
-            />
-          ) : (
-            <View style={styles.videoPlaceholder}>
-              <Text style={styles.videoPlaceholderText}>
-                Waiting for remote video...
-              </Text>
-              <Text style={styles.participantCount}>
-                {call.participants.length} participant{call.participants.length !== 1 ? 's' : ''}
-              </Text>
+        {/* Remote Videos */}
+        <View style={styles.remoteVideosContainer}>
+          {Array.from(remoteStreams.values()).map((participant) => (
+            <View key={participant.userId} style={styles.remoteVideo}>
+              <RTCView
+                style={styles.remoteVideoStream}
+                streamURL={participant.stream.toURL()}
+                mirror={false}
+                objectFit="cover"
+              />
+              <View style={styles.participantInfo}>
+                <Text style={styles.participantName}>
+                  {participantUsers.get(participant.userId)?.full_name || 
+                   participantUsers.get(participant.userId)?.email || 
+                   `User ${participant.userId.slice(0, 8)}`}
+                </Text>
+                {participant.isMuted && <Text style={styles.muteIndicator}>🔇</Text>}
+                {!participant.isVideoEnabled && <Text style={styles.videoOffIndicator}>📵</Text>}
+              </View>
+              
+              {/* Remove button for event owner */}
+              {call?.creator_id === user?.id && participant.userId !== user?.id && (
+                <TouchableOpacity
+                  style={styles.removeButton}
+                  onPress={() => handleRemoveParticipant(participant.userId)}
+                >
+                  <Text style={styles.removeButtonText}>✕</Text>
+                </TouchableOpacity>
+              )}
             </View>
-          )}
+          ))}
         </View>
         
         {/* Local Video */}
@@ -234,6 +367,7 @@ const VideoCallScreen: React.FC = () => {
         <Text style={styles.callDuration}>
           {formatDuration(callDuration)}
         </Text>
+        
       </View>
 
       {/* Controls */}
@@ -293,6 +427,7 @@ const VideoCallScreen: React.FC = () => {
         </View>
       </View>
     </View>
+    </SafeAreaView>
   );
 };
 
@@ -350,10 +485,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#FFFFFF',
     marginBottom: 8,
-  },
-  participantCount: {
-    fontSize: 12,
-    color: '#8E8E93',
   },
   callInfo: {
     alignItems: 'center',
@@ -435,6 +566,64 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#FFFFFF',
     fontWeight: '500',
+  },
+  signalingNotice: {
+    fontSize: 12,
+    color: '#FF9500',
+    textAlign: 'center',
+    marginTop: 8,
+    fontStyle: 'italic',
+  },
+  remoteVideosContainer: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 10,
+  },
+  participantInfo: {
+    position: 'absolute',
+    bottom: 8,
+    left: 8,
+    right: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    borderRadius: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  participantName: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  muteIndicator: {
+    fontSize: 12,
+    color: '#FF3B30',
+  },
+  videoOffIndicator: {
+    fontSize: 12,
+    color: '#8E8E93',
+  },
+  removeButton: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 59, 48, 0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  removeButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: 'bold',
   },
 });
 
